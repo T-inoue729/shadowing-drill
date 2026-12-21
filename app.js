@@ -1,0 +1,71 @@
+const $=s=>document.querySelector(s),KEY='shadowing-v1',app=$('#app');
+let st={};try{st=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){st={}}
+st.cfg=Object.assign({rate:.9,twice:1,sc:'すべて'},st.cfg);st.miss=st.miss||{};st.s=st.s||{};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}};
+const sh=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const tts='speechSynthesis'in window,SR=window.SpeechRecognition||window.webkitSpeechRecognition;let tok=0;const hooks=[];
+const SC=['すべて',...new Set(DATA.map(d=>d.ph))];
+function voice(){const v=tts?speechSynthesis.getVoices().filter(x=>/^en/i.test(x.lang)):[],us=v.filter(x=>/en[-_]US/i.test(x.lang));return(us.find(x=>x.localService)||us[0]||v[0])}
+// 読み上げ。終了時に再生にかかった時間(ms)を返す
+const say=(t,rate)=>new Promise(res=>{if(!tts)return res(0);speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';const v=voice();if(v)u.voice=v;u.rate=rate;let t0=0;u.onstart=()=>t0=Date.now();u.onend=()=>res(t0?Date.now()-t0:0);u.onerror=()=>res(0);speechSynthesis.speak(u)});
+const stop=()=>{tok++;hooks.splice(0).forEach(f=>f());tts&&speechSynthesis.cancel()};
+const acc=k=>{const z=st.s[k];return z&&z.n?`平均 ${Math.round(z.sum/z.n)}点（${z.n}回）`:'未挑戦'};
+const norm=s=>s.toLowerCase().replace(/[’‘']/g,'').replace(/\b10\b/g,'ten').replace(/[^a-z0-9 ]+/g,' ').split(/\s+/).filter(Boolean);
+function lcs(a,b){const n=a.length,m=b.length,d=[];for(let i=0;i<=n;i++){d[i]=Array(m+1).fill(0)}
+ for(let i=1;i<=n;i++)for(let j=1;j<=m;j++)d[i][j]=a[i-1]===b[j-1]?d[i-1][j-1]+1:Math.max(d[i-1][j],d[i][j-1]);
+ const ok=[];let i=n,j=m;while(i>0&&j>0){if(a[i-1]===b[j-1]){ok[i-1]=1;i--;j--}else if(d[i-1][j]>=d[i][j-1])i--;else j--}return ok}
+// 採点：単語の正確さ60% ＋ リズム20% ＋ 連結・脱落ポイント20%（音声認識にもとづく目安）
+function grade(d,r){const ws=d.t.split(/\s+/),tk=ws.map(w=>norm(w).join('')),heard=norm(r.tr);if(!heard.length)return null;
+ const ok=lcs(tk,heard),acc=Math.round(100*ok.filter(Boolean).length/tk.length);
+ let rh=null;if(r.t1&&r.t2>r.t1&&r.ms)rh=Math.round(Math.max(0,100-Math.abs(1-(r.t2-r.t1)/r.ms)*150));
+ const pts=d.pts.map(p=>{const pw=norm(p[0]);let s=-1;for(let i=0;i+pw.length<=tk.length&&s<0;i++)if(pw.every((w,j)=>tk[i+j]===w))s=i;return[p,s<0?'－':pw.every((_,j)=>ok[s+j])?'○':'△']});
+ const lk=pts.length?Math.round(100*pts.filter(x=>x[1]==='○').length/pts.length):null;
+ const P=[[acc,.6],[rh,.2],[lk,.2]].filter(x=>x[0]!==null),total=Math.round(P.reduce((a,x)=>a+x[0]*x[1],0)/P.reduce((a,x)=>a+x[1],0));
+ return{ws,ok,acc,rh,lk,pts,total}}
+// お手本の再生と同時に録音・音声認識。どちらかが使えれば続行
+async function shadow(d,rate){let tr='',t1=0,t2=0,rc=null,rec=null,mic=null,ch=[],url='';
+ if(SR)try{rc=new SR();rc.lang='en-US';rc.interimResults=true;rc.continuous=true;rc.onresult=e=>{tr=[...e.results].map(r=>r[0].transcript).join(' ');const n=Date.now();t1=t1||n;t2=n};rc.onerror=()=>{};rc.start()}catch(e){rc=null}
+ try{mic=await navigator.mediaDevices.getUserMedia({audio:true});rec=new MediaRecorder(mic);rec.ondataavailable=e=>e.data.size&&ch.push(e.data);rec.start()}catch(e){rec=null}
+ if(!rc&&!rec)return null;
+ const dur=await say(d.t,rate);await wait(1500);
+ if(rc)try{rc.stop()}catch(e){}
+ if(rec&&rec.state!=='inactive'){await new Promise(r=>{rec.onstop=r;rec.stop()});mic.getTracks().forEach(t=>t.stop());url=URL.createObjectURL(new Blob(ch,{type:rec.mimeType||'audio/mp4'}))}
+ await wait(700);return{tr,t1,t2,ms:dur,url}}
+function home(){stop();const c=st.cfg,nm=Object.keys(st.miss).length;
+ app.innerHTML=`<h1>シャドーイング<small>日常会話を聞いて、追いかけて、採点する</small></h1>${tts?'':'<p class="exp b">この端末は音声合成に未対応です。</p>'}
+ <div class="set">速度 <select id="rt">${[.6,.7,.8,.9,1,1.1,1.2].map(r=>`<option ${r==c.rate?'selected':''}>${r}</option>`).join('')}</select>　<label><input type="checkbox" id="tw" ${c.twice?'checked':''}> 最初にゆっくりも聞く</label></div>
+ <div class="set">場面 <select id="sc">${SC.map(p=>`<option ${p===c.sc?'selected':''}>${p}</option>`).join('')}</select>　<a href="#" id="rl">音の変化のルール</a>　<a href="#" id="tst">音声テスト</a></div>
+ <div class="menu"><button class="card" id="l1"><b>レベル1：英文を隠して聞く → シャドーイング</b><span>まず音だけ。追いかけたあとに英文を確認（タップで途中表示も可）</span><em>${acc('l1')}</em></button>
+ <button class="card" id="l2"><b>レベル2：英文を見ながら → シャドーイング</b><span>英文とリンキングのポイントを見て練習</span><em>${acc('l2')}</em></button>
+ <button class="card" id="rv" ${nm?'':'disabled'}><b>苦手の復習（70点未満）</b><span>レベル1の形式で出題（70点以上で消えます）</span><em>${nm?nm+'文が復習待ち':'復習する文はありません'}</em></button></div>
+ <p class="foot">※ 採点は音声認識にもとづく目安です。端末・ブラウザによっては認識にネット接続が必要です（お手本の再生と録音はオフラインでも使えます）。イヤホン推奨。</p><p class="foot"><a href="#" id="rs">記録をリセット</a></p>`;
+ const cf=()=>{c.rate=+$('#rt').value;c.twice=+$('#tw').checked;c.sc=$('#sc').value;save()};['rt','tw','sc'].forEach(i=>$('#'+i).onchange=cf);
+ $('#tst').onclick=e=>{e.preventDefault();say("Nice to meet you. I'm glad to see you.",c.rate)};$('#rl').onclick=e=>{e.preventDefault();rules()};
+ $('#l1').onclick=()=>run(1);$('#l2').onclick=()=>run(2);$('#rv').onclick=()=>run(1,1);
+ $('#rs').onclick=e=>{e.preventDefault();if(confirm('記録を消しますか？')){st={cfg:c,miss:{},s:{}};save();home()}}}
+function rules(){app.innerHTML=`<div class="bar"><a href="#" id="bk">← 戻る</a><span>音の変化のルール</span></div><h1>音の変化のルール</h1>${RULES.map(r=>`<div class="rv"><span class="tag">${r[0]}</span><p style="margin:.4em 0">${r[1]}</p></div>`).join('')}`;$('#bk').onclick=e=>{e.preventDefault();home()}}
+function run(level,rv){const c=st.cfg;stop();const L=sh(DATA.filter(d=>rv?st.miss[d.id]:(c.sc==='すべて'||d.ph===c.sc))).slice(0,8);if(!L.length)return home();
+ const my=tok,alive=()=>my===tok;let i=0;const sc=[],weak=[];
+ const item=async()=>{if(!alive())return;if(i>=L.length)return end();const d=L[i];
+  app.innerHTML=`<div class="bar"><a href="#" id="bk">← 戻る</a><span>レベル${level}　${i+1} / ${L.length}</span></div><div class="q"><span class="tag">${d.ph}</span><span id="stt"></span><div id="en" class="en ${level===1?'hid':''}">${d.t}<small>${d.j}</small></div><small>英文をタップで表示／非表示</small></div><div id="ac"></div><div id="fb" aria-live="polite"></div>`;
+  const stt=$('#stt'),en=$('#en');$('#bk').onclick=e=>{e.preventDefault();stop();home()};en.onclick=()=>en.classList.toggle('hid');
+  stt.textContent='　🔊 聞いてください';await say(d.t,c.rate);if(!alive())return;
+  if(c.twice){await wait(700);if(!alive())return;stt.textContent='　🔊 ゆっくり';await say(d.t,.7);if(!alive())return}
+  stt.textContent='　準備ができたら開始';
+  $('#ac').innerHTML=`<button class="play" id="rp">▶ もう一度聞く</button><button class="play" id="go">🎤 シャドーイング開始</button><p class="foot">お手本を少し遅れて追いかけて声に出します。</p>`;$('#rp').onclick=()=>say(d.t,c.rate);
+  if(!await new Promise(r=>{hooks.length=0;hooks.push(()=>r(0));$('#go').onclick=()=>r(1)}))return;
+  $('#ac').innerHTML='';stt.textContent='　🎤 追いかけて声に出そう';
+  const r=await shadow(d,c.rate);if(!alive())return;stt.textContent='';const g=r&&grade(d,r);en.className='en';
+  en.innerHTML=(g?g.ws.map((w,j)=>`<span class="${g.ok[j]?'gd':'bd'}">${w}</span>`).join(' '):d.t)+`<small>${d.j}</small>`;
+  let body;if(g){const z=st.s['l'+level]=st.s['l'+level]||{n:0,sum:0},y=st.s[d.ph]=st.s[d.ph]||{n:0,sum:0};z.n++;z.sum+=g.total;y.n++;y.sum+=g.total;sc.push(g.total);
+   if(g.total<70){st.miss[d.id]=1;weak.push(d)}else delete st.miss[d.id];save();
+   body=`<div class="exp ${g.total>=70?'g':'b'}"><div class="score">${g.total}点</div><div class="sc3"><div>単語の正確さ<b>${g.acc}</b></div><div>リズム<b>${g.rh??'－'}</b></div><div>連結・脱落<b>${g.lk??'－'}</b></div></div><span class="foot">赤い下線は聞き取れなかった語です。</span></div>`
+   +`<div class="rv"><b>リンキング・脱落のポイント</b>${g.pts.map(([p,s])=>`<div class="pt"><b>${s}</b><div><b>${p[0]}</b>　${p[1]}</div></div>`).join('')}<span class="foot">○ 認識された　△ 聞き取れず（崩し方・明瞭さを確認）</span></div>`}
+  else body=`<div class="exp b">${r?'声を認識できませんでした。もう少し大きな声で、イヤホンを使って試してください。':'マイクまたは音声認識を使えませんでした。許可とブラウザ（Safari/Chrome）を確認してください。録音・採点なしで、お手本の聞き取りだけ練習できます。'}</div>`;
+  $('#fb').innerHTML=`${body}<div class="exp g">${d.e}</div><div class="row"><button class="play" id="m1">▶ お手本</button><button class="play" id="m2" ${r&&r.url?'':'disabled'}>▶ 自分の声</button></div><button class="next">${i+1<L.length?'次へ':'結果を見る'}</button>`;
+  $('#m1').onclick=()=>say(d.t,c.rate);$('#m2').onclick=()=>{tts&&speechSynthesis.cancel();new Audio(r.url).play().catch(()=>{})};$('.next').onclick=()=>{i++;item()}};
+ const end=()=>{stop();const av=sc.length?Math.round(sc.reduce((a,b)=>a+b,0)/sc.length):null;app.innerHTML=`<h1>結果<small>レベル${level}</small></h1><p class="score">${av===null?'－':av+'点'}</p>${weak.length?`<h2>70点未満の文（復習リストに追加）</h2>${weak.map(d=>`<div class="rv"><span class="tag">${d.ph}</span> <b>${d.t}</b>　${d.j}<br>${d.pts.map(p=>p[0]+'：'+p[1]).join('<br>')}</div>`).join('')}`:'<p>よくできました！</p>'}<div class="row"><button class="card" id="ag">もう一度</button><button class="card" id="hm">ホームへ</button></div>`;$('#ag').onclick=()=>run(level,rv);$('#hm').onclick=home};
+ item()}
+home();
+if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
