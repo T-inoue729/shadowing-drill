@@ -1,9 +1,9 @@
 const $=s=>document.querySelector(s),KEY='shadowing-v1',app=$('#app');
-let st={};try{st=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){st={}}
-st.cfg=Object.assign({rate:.9,twice:1,hide:1,sc:'すべて'},st.cfg);st.miss=st.miss||{};st.s=st.s||{};
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}};
-const sh=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const DEF={rate:.9,twice:1,hide:1,sc:'すべて'};
+let st=Common.load(KEY,DEF);
+const save=()=>Common.save(KEY,st);
+const sh=Common.sh;
+const wait=Common.wait;
 const tts='speechSynthesis'in window,SR=window.SpeechRecognition||window.webkitSpeechRecognition;let tok=0;const hooks=[];
 const SC=['すべて',...new Set(DATA.map(d=>d.ph))];
 // 文の長さ（語数）で5ステージに自動分類。DATA に文を足すだけで該当ステージに入る
@@ -13,7 +13,7 @@ function voice(){const v=tts?speechSynthesis.getVoices().filter(x=>/^en/i.test(x
 // 読み上げ。終了時に再生にかかった時間(ms)を返す
 const say=(t,rate)=>new Promise(res=>{if(!tts)return res(0);speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';const v=voice();if(v)u.voice=v;u.rate=rate;let t0=0;u.onstart=()=>t0=Date.now();u.onend=()=>res(t0?Date.now()-t0:0);u.onerror=()=>res(0);speechSynthesis.speak(u)});
 const stop=()=>{tok++;hooks.splice(0).forEach(f=>f());tts&&speechSynthesis.cancel()};
-const acc=k=>{const z=st.s[k];return z&&z.n?`平均 ${Math.round(z.sum/z.n)}点（${z.n}回）`:'未挑戦'};
+const acc=k=>Common.acc(st,k);
 const norm=s=>s.toLowerCase().replace(/[’‘']/g,'').replace(/\b10\b/g,'ten').replace(/[^a-z0-9 ]+/g,' ').split(/\s+/).filter(Boolean);
 function lcs(a,b){const n=a.length,m=b.length,d=[];for(let i=0;i<=n;i++){d[i]=Array(m+1).fill(0)}
  for(let i=1;i<=n;i++)for(let j=1;j<=m;j++)d[i][j]=a[i-1]===b[j-1]?d[i-1][j-1]+1:Math.max(d[i-1][j],d[i][j-1]);
@@ -35,16 +35,35 @@ async function shadow(d,rate){let tr='',t1=0,t2=0,rc=null,rec=null,mic=null,ch=[
  if(rc)try{rc.stop()}catch(e){}
  if(rec&&rec.state!=='inactive'){await new Promise(r=>{rec.onstop=r;rec.stop()});mic.getTracks().forEach(t=>t.stop());url=URL.createObjectURL(new Blob(ch,{type:rec.mimeType||'audio/mp4'}))}
  await wait(700);return{tr,t1,t2,ms:dur,url}}
-function home(){stop();const c=st.cfg,nm=Object.keys(st.miss).length;
- app.innerHTML=`<h1>シャドーイング<small>日常会話を聞いて、追いかけて、採点する</small></h1>${tts?'':'<p class="exp b">この端末は音声合成に未対応です。</p>'}
- <div class="set">速度 <select id="rt">${[.6,.7,.8,.9,1,1.1,1.2].map(r=>`<option ${r==c.rate?'selected':''}>${r}</option>`).join('')}</select>　<label><input type="checkbox" id="tw" ${c.twice?'checked':''}> 最初にゆっくりも聞く</label>　<label><input type="checkbox" id="hd" ${c.hide?'checked':''}> 英文を隠して聞く</label></div>
- <div class="set">場面 <select id="sc">${SC.map(p=>`<option ${p===c.sc?'selected':''}>${p}</option>`).join('')}</select>　<a href="#" id="rl">音の変化のルール</a>　<a href="#" id="tst">音声テスト</a></div>
+const tdy=Common.today,wc=d=>d.t.split(/\s+/).length;
+function dcard(){const T=tdy(),S=st.today,done=S&&S.d===T&&S.i>=S.ids.length,nd=DATA.filter(d=>Common.isDue(st,d.id,T)).length;
+ return `<button class="card" id="dy" style="border:2px solid var(--ac)"><b>📅 今日の5問${done?'　✓ 完了':''}</b><span>苦手な文から、毎日5問だけ復習</span><em>連続 ${Common.streak(st)}日　復習待ち ${nd}文</em></button>`}
+function home(){stop();const nm=Object.keys(st.miss).length;
+ app.innerHTML=`<h1>シャドーイング<small>日常会話を聞いて、追いかけて、採点する</small></h1>${tts?'':'<p class="exp b">この端末は音声合成に未対応です。</p>'}${dcard()}<div class="rv"><b>はじめての方へ</b><div class="row"><button class="play" data-st="1">① 音のルール</button><button class="play" data-st="2">② ステージ1</button><button class="play" data-st="3">③ 今日の5問</button></div></div>
  <div class="menu">${STG.map(g=>`<button class="card" data-g="${g[0]}"><b>ステージ${g[0]}：${g[1]}（${g[2]}）</b><span>${g[3]}</span><em>${acc('g'+g[0])}　${DATA.filter(d=>stage(d)===g[0]).length}文</em></button>`).join('')}<button class="card" id="rv" ${nm?'':'disabled'}><b>苦手の復習（70点未満）</b><span>全ステージから出題（70点以上で消えます）</span><em>${nm?nm+'文が復習待ち':'復習する文はありません'}</em></button></div>
- <p class="foot">※ 採点は音声認識にもとづく目安です。端末・ブラウザによっては認識にネット接続が必要です（お手本の再生と録音はオフラインでも使えます）。イヤホン推奨。</p><p class="foot"><a href="#" id="rs">記録をリセット</a></p>`;
- const cf=()=>{c.rate=+$('#rt').value;c.twice=+$('#tw').checked;c.hide=+$('#hd').checked;c.sc=$('#sc').value;save()};['rt','tw','hd','sc'].forEach(i=>$('#'+i).onchange=cf);
- $('#tst').onclick=e=>{e.preventDefault();say("Nice to meet you. I'm glad to see you.",c.rate)};$('#rl').onclick=e=>{e.preventDefault();rules()};
+ <p class="foot">※ 採点は音声認識にもとづく目安です。端末・ブラウザによっては認識にネット接続が必要です（お手本の再生と録音はオフラインでも使えます）。イヤホン推奨。</p><p class="foot"><a href="#" id="cf">⚙ 設定</a>　<a href="#" id="rl">音の変化のルール</a></p>`;
+ $('#dy').onclick=()=>daily();document.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{const k=b.dataset.st;k==='1'?rules():k==='2'?run(1):daily()});
  document.querySelectorAll('[data-g]').forEach(b=>b.onclick=()=>run(+b.dataset.g));$('#rv').onclick=()=>run(0,1);
- $('#rs').onclick=e=>{e.preventDefault();if(confirm('記録を消しますか？')){st={cfg:c,miss:{},s:{}};save();home()}}}
+ $('#cf').onclick=e=>{e.preventDefault();settings()};$('#rl').onclick=e=>{e.preventDefault();rules()}}
+function settings(){const c=st.cfg;app.innerHTML=`<div class="bar"><a href="#" id="bk">← ホーム</a><span>設定</span></div><h1>⚙ 設定</h1><div class="set">音声の速度 <select id="rt">${[.6,.7,.8,.9,1,1.1,1.2].map(r=>`<option ${r==c.rate?'selected':''}>${r}</option>`).join('')}</select></div><div class="set"><label><input type="checkbox" id="tw" ${c.twice?'checked':''}> 最初にゆっくりも聞く</label></div><div class="set"><label><input type="checkbox" id="hd" ${c.hide?'checked':''}> 英文を隠して聞く</label></div><div class="set">場面 <select id="sc">${SC.map(p=>`<option ${p===c.sc?'selected':''}>${p}</option>`).join('')}</select></div><button class="card" id="tst"><b>音声テスト</b><span>Nice to meet you. を再生します</span></button>${Common.backupUI()}<p class="foot"><a href="#" id="rs">記録をリセット</a></p>`;
+ $('#bk').onclick=e=>{e.preventDefault();home()};const cf=()=>{c.rate=+$('#rt').value;c.twice=+$('#tw').checked;c.hide=+$('#hd').checked;c.sc=$('#sc').value;save()};['rt','tw','hd','sc'].forEach(i=>$('#'+i).onchange=cf);
+ $('#tst').onclick=()=>say("Nice to meet you. I'm glad to see you.",c.rate);
+ Common.bindBackup('shadowing',DEF,()=>st,v=>{st=v;save()},home);
+ $('#rs').onclick=e=>{e.preventDefault();if(confirm('記録を消しますか？')){st=Common.fresh(c,DEF);save();home()}}}
+// 今日の5問：韓国語ドリルと同じ仕組み（苦手・期限切れを優先、足りなければ新しい文を短い順に補充）
+function daily(fresh){stop();const T=tdy(),c=st.cfg,my=tok,alive=()=>my===tok;
+ if(fresh||!st.today||st.today.d!==T){st.today={d:T,ids:Common.pick(st,DATA,T,5,wc),i:0,ok:0};save()}
+ const S=st.today,L=S.ids.map(id=>DATA.find(d=>d.id===id));
+ const item=async()=>{if(!alive())return;if(S.i>=L.length)return end();const d=L[S.i],A=S.i%2===0,opts=sh([d,...sh(DATA.filter(x=>x.id!==d.id&&x.j!==d.j)).slice(0,3)]);
+  app.innerHTML=`<div class="bar"><a href="#" id="bk">← 戻る</a><span>今日の5問　${S.i+1} / ${L.length}</span></div><div class="q"><small>${st.rv[d.id]?'復習'+(st.miss[d.id]?'（苦手）':''):'新しい文'}</small><div>${A?'🔊 聞いて、意味を選んでください':`<b>${d.j}</b><br><small style="text-align:left">英語はどれ？</small>`}</div></div>${A?'<button class="play" id="pl">▶ もう一度聞く</button>':''}<div class="ch" id="cc">${opts.map((x,j)=>`<button data-j="${j}">${'ABCD'[j]}. ${A?x.j:x.t}</button>`).join('')}</div><div id="fb" aria-live="polite"></div>`;
+  $('#bk').onclick=e=>{e.preventDefault();stop();home()};if(A)$('#pl').onclick=()=>say(d.t,c.rate);
+  document.querySelectorAll('#cc button').forEach(b=>b.onclick=()=>{const g=opts[+b.dataset.j]===d;document.querySelectorAll('#cc button').forEach((x,k)=>{x.disabled=true;if(opts[k]===d)x.classList.add('ok');else if(x===b)x.classList.add('ng')});
+   const r=Common.review(st,d.id,g,T);if(g)S.ok++;S.i++;Common.markDay(st,T);save();
+   $('#fb').innerHTML=`<div class="exp ${g?'g':'b'}"><b>${g?'正解！':'おしい！'}</b>　${g?'次の復習は '+Common.IV[r.b-1]+'日後':'明日もう一度出ます'}<br><b>${d.t}</b><br>${d.j}<br>${d.pts.map(p=>p[0]+'：'+p[1]).join('<br>')}<br>${d.e}</div><div class="row"><button class="play" id="rp">▶ 聞く</button></div><button class="next">${S.i<L.length?'次へ':'結果を見る'}</button>`;
+   $('#rp').onclick=()=>say(d.t,c.rate);$('.next').onclick=item;say(d.t,c.rate)});
+  if(A)await say(d.t,c.rate)};
+ const end=()=>{Common.markDay(st,T);save();app.innerHTML=`<h1>今日の5問<small>おつかれさまでした</small></h1><p class="score">${S.ok} / ${L.length}</p><p>連続 <b>${Common.streak(st)}</b> 日</p>${L.map(d=>{const r=st.rv[d.id]||{b:0};return`<div class="rv"><b>${d.t}</b><br>${d.j}　<small>${r.b?'次の復習：'+Common.IV[r.b-1]+'日後':'明日もう一度'}</small></div>`}).join('')}<div class="row"><button class="card" id="more">もう5問</button><button class="card" id="hm">ホームへ</button></div><p class="foot">正解を重ねるほど、復習の間隔がのびます（1→3→7→14→30日）。</p>`;$('#more').onclick=()=>daily(true);$('#hm').onclick=home};
+ item()}
 function rules(){app.innerHTML=`<div class="bar"><a href="#" id="bk">← 戻る</a><span>音の変化のルール</span></div><h1>音の変化のルール</h1>${RULES.map(r=>`<div class="rv"><span class="tag">${r[0]}</span><p style="margin:.4em 0">${r[1]}</p></div>`).join('')}`;$('#bk').onclick=e=>{e.preventDefault();home()}}
 function run(level,rv){const c=st.cfg;stop();const L=sh(DATA.filter(d=>rv?st.miss[d.id]:stage(d)===level&&(c.sc==='すべて'||d.ph===c.sc))).slice(0,8);if(!L.length){alert('この条件の文がありません。場面を「すべて」にしてください。');return home()}
  const my=tok,alive=()=>my===tok;let i=0;const sc=[],weak=[];
