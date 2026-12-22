@@ -35,14 +35,20 @@ async function shadow(d,rate){let tr='',t1=0,t2=0,rc=null,rec=null,mic=null,ch=[
  if(rc)try{rc.stop()}catch(e){}
  if(rec&&rec.state!=='inactive'){await new Promise(r=>{rec.onstop=r;rec.stop()});mic.getTracks().forEach(t=>t.stop());url=URL.createObjectURL(new Blob(ch,{type:rec.mimeType||'audio/mp4'}))}
  await wait(700);return{tr,t1,t2,ms:dur,url}}
+// 英語の音声認識と一致度（単語の一致率）
+const SR0=window.SpeechRecognition||window.webkitSpeechRecognition;
+function listen(){return new Promise(res=>{if(!SR0)return res(null);let t=[],r;try{r=new SR0()}catch(e){return res(null)}
+ r.lang='en-US';r.maxAlternatives=3;r.onresult=e=>{t=[...e.results[0]].map(a=>a.transcript)};r.onend=()=>res(t);r.onerror=()=>res(t);
+ try{r.start()}catch(e){return res(null)}setTimeout(()=>{try{r.stop()}catch(e){}setTimeout(()=>res(t),1500)},6000)})}
+const sim=(a,b)=>{a=norm(a);b=norm(b);return a.length&&b.length?Math.round(100*lcs(b,a).filter(Boolean).length/b.length):0};
 const tdy=Common.today,wc=d=>d.t.split(/\s+/).length;
 function dcard(){const T=tdy(),S=st.today,done=S&&S.d===T&&S.i>=S.ids.length,nd=DATA.filter(d=>Common.isDue(st,d.id,T)).length;
  return `<button class="card" id="dy" style="border:2px solid var(--ac)"><b>📅 今日の5問${done?'　✓ 完了':''}</b><span>苦手な文から、毎日5問だけ復習</span><em>連続 ${Common.streak(st)}日　復習待ち ${nd}文</em></button>`}
 function home(){stop();const nm=Object.keys(st.miss).length;
  app.innerHTML=`<h1>シャドーイング<small>日常会話を聞いて、追いかけて、採点する</small></h1>${tts?'':'<p class="exp b">この端末は音声合成に未対応です。</p>'}${dcard()}<div class="rv"><b>はじめての方へ</b><div class="row"><button class="play" data-st="1">① 音のルール</button><button class="play" data-st="2">② ステージ1</button><button class="play" data-st="3">③ 今日の5問</button></div></div>
- <div class="menu">${STG.map(g=>`<button class="card" data-g="${g[0]}"><b>ステージ${g[0]}：${g[1]}（${g[2]}）</b><span>${g[3]}</span><em>${acc('g'+g[0])}　${DATA.filter(d=>stage(d)===g[0]).length}文</em></button>`).join('')}<button class="card" id="rv" ${nm?'':'disabled'}><b>苦手の復習（70点未満）</b><span>全ステージから出題（70点以上で消えます）</span><em>${nm?nm+'文が復習待ち':'復習する文はありません'}</em></button></div>
+ <div class="menu"><button class="card" id="wd"><b>📚 ことば一覧（発音練習）</b><span>好きな言葉を選んで、聞く・声に出す・録音して聞き比べ</span><em>${DATA.length}語</em></button>${STG.map(g=>`<button class="card" data-g="${g[0]}"><b>ステージ${g[0]}：${g[1]}（${g[2]}）</b><span>${g[3]}</span><em>${acc('g'+g[0])}　${DATA.filter(d=>stage(d)===g[0]).length}文</em></button>`).join('')}<button class="card" id="rv" ${nm?'':'disabled'}><b>苦手の復習（70点未満）</b><span>全ステージから出題（70点以上で消えます）</span><em>${nm?nm+'文が復習待ち':'復習する文はありません'}</em></button></div>
  <p class="foot">※ 採点は音声認識にもとづく目安です。端末・ブラウザによっては認識にネット接続が必要です（お手本の再生と録音はオフラインでも使えます）。イヤホン推奨。</p><p class="foot"><a href="#" id="cf">⚙ 設定</a>　<a href="#" id="rl">音の変化のルール</a></p>`;
- $('#dy').onclick=()=>daily();document.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{const k=b.dataset.st;k==='1'?rules():k==='2'?run(1):daily()});
+ $('#dy').onclick=()=>daily();$('#wd').onclick=()=>WORDS.list();document.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{const k=b.dataset.st;k==='1'?rules():k==='2'?run(1):daily()});
  document.querySelectorAll('[data-g]').forEach(b=>b.onclick=()=>run(+b.dataset.g));$('#rv').onclick=()=>run(0,1);
  $('#cf').onclick=e=>{e.preventDefault();settings()};$('#rl').onclick=e=>{e.preventDefault();rules()}}
 function settings(){const c=st.cfg;app.innerHTML=`<div class="bar"><a href="#" id="bk">← ホーム</a><span>設定</span></div><h1>⚙ 設定</h1><div class="set">音声の速度 <select id="rt">${[.6,.7,.8,.9,1,1.1,1.2].map(r=>`<option ${r==c.rate?'selected':''}>${r}</option>`).join('')}</select></div><div class="set"><label><input type="checkbox" id="tw" ${c.twice?'checked':''}> 最初にゆっくりも聞く</label></div><div class="set"><label><input type="checkbox" id="hd" ${c.hide?'checked':''}> 英文を隠して聞く</label></div><div class="set">場面 <select id="sc">${SC.map(p=>`<option ${p===c.sc?'selected':''}>${p}</option>`).join('')}</select></div><button class="card" id="tst"><b>音声テスト</b><span>Nice to meet you. を再生します</span></button>${Common.backupUI()}<p class="foot"><a href="#" id="rs">記録をリセット</a></p>`;
@@ -87,5 +93,9 @@ function run(level,rv){const c=st.cfg;stop();const L=sh(DATA.filter(d=>rv?st.mis
   $('#m1').onclick=()=>say(d.t,c.rate);$('#m2').onclick=()=>{tts&&speechSynthesis.cancel();new Audio(r.url).play().catch(()=>{})};$('.next').onclick=()=>{i++;item()}};
  const end=()=>{stop();const av=sc.length?Math.round(sc.reduce((a,b)=>a+b,0)/sc.length):null;app.innerHTML=`<h1>結果<small>${level?'ステージ'+level:'復習'}</small></h1><p class="score">${av===null?'－':av+'点'}</p>${weak.length?`<h2>70点未満の文（復習リストに追加）</h2>${weak.map(d=>`<div class="rv"><span class="tag">${d.ph}</span> <b>${d.t}</b>　${d.j}<br>${d.pts.map(p=>p[0]+'：'+p[1]).join('<br>')}</div>`).join('')}`:'<p>よくできました！</p>'}<div class="row"><button class="card" id="ag">もう一度</button><button class="card" id="hm">ホームへ</button></div>`;$('#ag').onclick=()=>run(level,rv);$('#hm').onclick=home};
  item()}
+// ことば一覧（発音練習）：共通部品 Common.words（録音の聞き比べは練習画面側にあります）
+const WORDS=Common.words({DATA,groups:STG.map(g=>[g[0],g[1]+'（'+g[2]+'）']),gid:stage,text:d=>d.t,read:d=>'',mean:d=>d.j,tip:d=>d.e,spk:d=>d.t,
+ extra:d=>`<div class="rv" style="margin-top:8px;text-align:left"><b>リンキング・脱落のポイント</b>${d.pts.map(p=>`<div class="pt"><div><b>${p[0]}</b>　${p[1]}</div></div>`).join('')}</div>`,
+ st:()=>st,save,say,listen,sim,tok:()=>tok,stop,wait,rate:()=>st.cfg.rate,home:()=>home()});
 home();
 if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
